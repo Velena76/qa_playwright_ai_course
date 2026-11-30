@@ -34,7 +34,7 @@ export default defineConfig({
                 /** window width / height */
                 '--window-size=1920,1080',
             ],
-            executablePath: pathToChrome,
+            //executablePath: pathToChrome,
             timeout: 600_000,
         },
         contextOptions: {

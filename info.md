@@ -1,0 +1,1 @@
+2 задача [link](./tasks/task2.md#10)
