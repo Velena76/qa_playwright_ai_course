@@ -446,6 +446,48 @@
       "token": "1aa68e6da4d94f7fc777ce707c8ebc4a5ec20df4df148c3311a0e572c05ab1c4",
       "expires_at": "2026-11-30T20:00:53.469Z",
       "created_at": "2026-11-30T18:00:53.469Z"
+    },
+    {
+      "id": 62,
+      "user_id": 1,
+      "token": "28bd36316dbfdaabdf738e843fe31f01ed85041bfc25ce44d42bbee854ecf06c",
+      "expires_at": "2026-11-30T21:52:47.600Z",
+      "created_at": "2026-11-30T19:52:47.600Z"
+    },
+    {
+      "id": 63,
+      "user_id": 1,
+      "token": "dd04f8eb5a83b530c46dfd95fca80317f8da123b480f93f925741066c7e46d5e",
+      "expires_at": "2026-11-30T22:01:02.829Z",
+      "created_at": "2026-11-30T20:01:02.829Z"
+    },
+    {
+      "id": 64,
+      "user_id": 1,
+      "token": "4f8abbff449b2f94b9f07db4ccec362d611172b89fcc4b96a46a250f760973ff",
+      "expires_at": "2026-11-30T22:03:24.859Z",
+      "created_at": "2026-11-30T20:03:24.859Z"
+    },
+    {
+      "id": 65,
+      "user_id": 1,
+      "token": "bdb8dfb91c8cf7c7497e3b95ce1d17c3f4984f151f422c56b9e60e4211b53de5",
+      "expires_at": "2026-12-01T09:54:59.060Z",
+      "created_at": "2026-12-01T07:54:59.061Z"
+    },
+    {
+      "id": 66,
+      "user_id": 1,
+      "token": "0fde3419e536b46850d65291a7692a80648ec178cb4ce43036b9056982aaefeb",
+      "expires_at": "2026-12-02T17:44:25.812Z",
+      "created_at": "2026-12-02T15:44:25.812Z"
+    },
+    {
+      "id": 67,
+      "user_id": 1,
+      "token": "7e47ef4f8f4854688b2a13cc5d29bd78b53c0d8f483ead1ce25495610161baa9",
+      "expires_at": "2026-12-02T18:00:54.854Z",
+      "created_at": "2026-12-02T16:00:54.854Z"
     }
   ],
   "products": [
@@ -1303,12 +1345,54 @@
       "action": "login",
       "payload": "{\"login\":\"anna\"}",
       "created_at": "2026-11-30T18:00:53.469Z"
+    },
+    {
+      "id": 71,
+      "user_id": 1,
+      "action": "login",
+      "payload": "{\"login\":\"anna\"}",
+      "created_at": "2026-11-30T19:52:47.600Z"
+    },
+    {
+      "id": 72,
+      "user_id": 1,
+      "action": "login",
+      "payload": "{\"login\":\"anna\"}",
+      "created_at": "2026-11-30T20:01:02.829Z"
+    },
+    {
+      "id": 73,
+      "user_id": 1,
+      "action": "login",
+      "payload": "{\"login\":\"anna\"}",
+      "created_at": "2026-11-30T20:03:24.859Z"
+    },
+    {
+      "id": 74,
+      "user_id": 1,
+      "action": "login",
+      "payload": "{\"login\":\"anna\"}",
+      "created_at": "2026-12-01T07:54:59.061Z"
+    },
+    {
+      "id": 75,
+      "user_id": 1,
+      "action": "login",
+      "payload": "{\"login\":\"anna\"}",
+      "created_at": "2026-12-02T15:44:25.812Z"
+    },
+    {
+      "id": 76,
+      "user_id": 1,
+      "action": "login",
+      "payload": "{\"login\":\"anna\"}",
+      "created_at": "2026-12-02T16:00:54.854Z"
     }
   ],
   "seq": {
     "users": 3,
-    "sessions": 61,
+    "sessions": 67,
     "products": 33,
-    "audit_log": 70
+    "audit_log": 76
   }
 }
