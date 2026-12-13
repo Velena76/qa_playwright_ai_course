@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
-test('api:Анна входит, получает side', async ({ request }) => {
-    const response = await request.post('/api/login', {
+test('api:Анна входит, получает sid', async ({ request }) => {
+    const response = await request.post('/api/login', {//сохраняем ответ сервера в переменную
         data: {
             login: 'anna',
             password: 'anna-pass',
@@ -9,7 +9,7 @@ test('api:Анна входит, получает side', async ({ request }) => 
     });
     expect(response.status()).toBe(200);
 
-    const setCookie = response.headers()['set-cookie'] ?? "";
+    const setCookie = response.headers()['set-cookie'] ?? "";//извл-т заголовок set-cooki из ответа сервера
     expect(setCookie).toMatch(/sid=/);
 
     const body = await response.json();//читаем тело ответа, превращаем данные в JS-объект

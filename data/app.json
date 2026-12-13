@@ -495,6 +495,13 @@
       "token": "a1e2e98cc21652fd318d41e6b71ee8506e1e7c90ea3d032ab3db104951ac317e",
       "expires_at": "2026-12-09T18:25:49.684Z",
       "created_at": "2026-12-09T16:25:49.684Z"
+    },
+    {
+      "id": 69,
+      "user_id": 1,
+      "token": "45dda01df3cd2fc07a861320d739dacb883bbe75c4b8c1bd4c04e46c5b40e363",
+      "expires_at": "2026-12-10T17:20:38.591Z",
+      "created_at": "2026-12-10T15:20:38.591Z"
     }
   ],
   "products": [
@@ -1401,12 +1408,19 @@
       "action": "login",
       "payload": "{\"login\":\"anna\"}",
       "created_at": "2026-12-09T16:25:49.684Z"
+    },
+    {
+      "id": 78,
+      "user_id": 1,
+      "action": "login",
+      "payload": "{\"login\":\"anna\"}",
+      "created_at": "2026-12-10T15:20:38.591Z"
     }
   ],
   "seq": {
     "users": 3,
-    "sessions": 68,
+    "sessions": 69,
     "products": 33,
-    "audit_log": 77
+    "audit_log": 78
   }
 }
