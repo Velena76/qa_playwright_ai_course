@@ -1,0 +1,1376 @@
+openapi: 3.0.3
+
+# ===========================================================================
+# Контракт HTTP API сервера (server/server.mjs, server/auth.mjs, server/db.mjs)
+# Все примеры и сообщения об ошибках соответствуют реальному поведению сервера.
+# ===========================================================================
+
+info:
+  title: "API магазина канцелярии"
+  version: "1.0.0"
+  description: |
+    Контракт существующего Node.js HTTP API сервера (без фреймворка, `node:http`).
+
+    ## Аутентификация
+    Сессии основаны на cookie. `POST /api/login` при успехе устанавливает
+    `Set-Cookie: sid=<token>; HttpOnly; Path=/; Max-Age=7200` (срок жизни — 2 часа).
+    Все защищённые эндпоинты требуют cookie `sid`. Токен сессии считается
+    недействительным, если он истёк или пользователь заблокирован, — в этом
+    случае сервер отвечает `401 UNAUTHORIZED` («Требуется вход»).
+
+    ## Роли
+    У пользователя есть роль `user` или `admin`. Административные эндпоинты
+    (`/api/admin/*`) требуют роль `admin`; при недостаточных правах сервер
+    отвечает `403 FORBIDDEN` («Недостаточно прав»).
+
+    ## Конверт ошибок
+    Все ошибки возвращаются в виде JSON:
+    `{ "error": { "code": string, "http": integer, "message": string } }`.
+
+    Коды ошибок:
+    - `VALIDATION` (422) — некорректные входные данные;
+    - `BAD_JSON` (400) — тело запроса не является корректным JSON;
+    - `UNAUTHORIZED` (401) — нет/истекла сессия или неверные учётные данные;
+    - `FORBIDDEN` (403) — недостаточно прав (роль);
+    - `BLOCKED` (403) — учётная запись заблокирована;
+    - `CONFLICT` (409) — дубликат названия товара или занятый email;
+    - `NOT_FOUND` (404) — «Товар не найден» / «API не найден»;
+    - `METHOD_NOT_ALLOWED` (405) — метод не поддерживается (возвращается только
+      для статических маршрутов; неизвестные `/api/`-маршруты и методы отдают
+      `404 NOT_FOUND` c сообщением «API не найден»);
+    - `INTERNAL` (500) — внутренняя ошибка сервера («Внутренняя ошибка сервера»).
+
+    ## Тестовые заголовки (только для тестов)
+    Любой запрос к `/api/*` поддерживает два отладочных заголовка
+    (см. `x-internal.testOnlyDebugHeaders` и `components.parameters`):
+    - `x-debug-error: 429|500|502|503` — сервер немедленно отвечает соответствующей
+      ошибкой с сообщением «Учебная ошибка <код>»;
+    - `x-debug-delay-ms: <число > 0>` — искусственная задержка ответа,
+      не более 30000 мс.
+  x-internal:
+    testOnlyDebugHeaders:
+      description: |
+        Служебные заголовки поддержки тестов. Не являются частью бизнес-логики
+        и должны использоваться только в автотестах.
+      headers:
+        x-debug-error: |
+          Допустимые значения: 429, 500, 502, 503. При установке сервер не
+          выполняет маршрутизацию и сразу отвечает ошибкой с кодом, равным
+          значению заголовка, и сообщением «Учебная ошибка <код>».
+        x-debug-delay-ms: |
+          Целое число миллисекунд больше 0. Сервер выжидает указанный интервал
+          (но не более 30000 мс) перед обработкой запроса.
+
+servers:
+  - url: http://localhost:3000
+    description: Локальный сервер разработки
+
+tags:
+  - name: Auth
+    description: Вход, выход и текущий пользователь
+  - name: Profile
+    description: Профиль пользователя
+  - name: Products
+    description: Витрина товаров (только активные товары)
+  - name: Admin
+    description: Административное управление товарами (требуется роль admin)
+  - name: QA
+    description: Служебные эндпоинты для тестирования
+
+paths:
+  /api/login:
+    post:
+      tags: [Auth]
+      summary: Вход в систему
+      description: |
+        Публичный эндпоинт. Проверяет логин и пароль, создаёт сессию.
+
+        Сервер нормализует логин перед проверкой: обрезает пробелы по краям
+        (`trim`) и приводит к нижнему регистру. Успешный вход возвращает
+        публичные данные пользователя и cookie `sid`
+        (`HttpOnly; Path=/; Max-Age=7200`, срок жизни — 2 часа).
+
+        Ошибки:
+        - `422 VALIDATION` — пустой/некорректный логин или пароль;
+        - `403 BLOCKED` — учётная запись заблокирована;
+        - `401 UNAUTHORIZED` — неверный логин или пароль.
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+            examples:
+              anna:
+                summary: Вход пользователя anna
+                value:
+                  login: anna
+                  password: anna-pass
+              admin:
+                summary: Вход администратора kira
+                value:
+                  login: kira
+                  password: kira-admin
+      responses:
+        "200":
+          description: |
+            Учётные данные верны. Возвращаются публичные данные пользователя
+            и устанавливается сессионная cookie `sid`.
+          headers:
+            Set-Cookie:
+              description: |
+                Сессионная cookie. Формат:
+                `sid=<token>; HttpOnly; Path=/; Max-Age=7200` (2 часа).
+              schema:
+                type: string
+                example: "sid=1f3a9c7d5e6b47a8c0d2e4f6a8b0c2d4e6f8a0b2c4d6e8f0a2b4c6d8e0f2a4b6; HttpOnly; Path=/; Max-Age=7200"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+              example:
+                user:
+                  id: 1
+                  login: anna
+                  email: anna@example.com
+                  first_name: Анна
+                  last_name: Покупателева
+                  role: user
+        "400":
+          $ref: "#/components/responses/BadRequestJson"
+        "401":
+          description: Неверный логин или пароль.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  code: UNAUTHORIZED
+                  http: 401
+                  message: "Неверный логин или пароль"
+        "403":
+          description: Учётная запись заблокирована.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  code: BLOCKED
+                  http: 403
+                  message: "Учётная запись заблокирована"
+        "422":
+          description: Пустой или некорректный логин/пароль.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                empty:
+                  summary: Пустые логин или пароль
+                  value:
+                    error:
+                      code: VALIDATION
+                      http: 422
+                      message: "Логин и пароль обязательны"
+                badLogin:
+                  summary: Логин не соответствует шаблону
+                  value:
+                    error:
+                      code: VALIDATION
+                      http: 422
+                      message: "Логин: 3–32 символа [a-z0-9_]"
+                badPassword:
+                  summary: Неверная длина пароля
+                  value:
+                    error:
+                      code: VALIDATION
+                      http: 422
+                      message: "Пароль: 8–64 символа"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/logout:
+    post:
+      tags: [Auth]
+      summary: Выход из системы
+      description: |
+        Завершает текущую сессию и очищает cookie `sid`
+        (`sid=; HttpOnly; Path=/; Max-Age=0`).
+
+        Требует действующую сессию. Если cookie `sid` отсутствует, не найдена
+        или истекла — `401 UNAUTHORIZED` («Сессия не найдена»).
+      operationId: logout
+      security:
+        - cookieAuth: []
+      responses:
+        "204":
+          description: |
+            Сессия удалена, cookie очищена. Тело ответа отсутствует.
+          headers:
+            Set-Cookie:
+              description: Очищает сессионную cookie.
+              schema:
+                type: string
+                example: "sid=; HttpOnly; Path=/; Max-Age=0"
+        "401":
+          description: Сессия отсутствует, не найдена или истекла.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  code: UNAUTHORIZED
+                  http: 401
+                  message: "Сессия не найдена"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/me:
+    get:
+      tags: [Auth]
+      summary: Текущий пользователь
+      description: |
+        Возвращает публичные данные пользователя, owning cookie `sid`.
+        Без действующей сессии — `401 UNAUTHORIZED` («Требуется вход»).
+      operationId: getCurrentUser
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Публичные данные текущего пользователя.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+              example:
+                user:
+                  id: 1
+                  login: anna
+                  email: anna@example.com
+                  first_name: Анна
+                  last_name: Покупателева
+                  role: user
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/profile:
+    get:
+      tags: [Profile]
+      summary: Профиль текущего пользователя
+      description: |
+        Возвращает публичные данные пользователя, owner cookie `sid`.
+        Требует вход; без действующей сессии — `401 UNAUTHORIZED`.
+      operationId: getProfile
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Публичные данные текущего пользователя.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+              example:
+                user:
+                  id: 3
+                  login: kira
+                  email: kira@example.com
+                  first_name: Кира
+                  last_name: Админова
+                  role: admin
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    patch:
+      tags: [Profile]
+      summary: Обновить профиль
+      description: |
+        Частичное обновление профиля. Все поля необязательны; отсутствующие
+        поля остаются без изменений. Пустое тело допустимо — сервер вернёт
+        профиль без изменений.
+
+        Поля нормализуются сервером (trim). Email проверяется на уникальность
+        среди других пользователей (без учёта регистра).
+
+        Ошибки:
+        - `422 VALIDATION` — имя/фамилия пустые или длиннее 40 символов,
+          некорректный email;
+        - `409 CONFLICT` — email уже занят;
+        - `400 BAD_JSON` — некорректный JSON;
+        - `401 UNAUTHORIZED` — нет действующей сессии.
+      operationId: updateProfile
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProfilePatch"
+            example:
+              first_name: Анна
+              last_name: Покупателева-Иванова
+              email: anna.new@example.com
+      responses:
+        "200":
+          description: Профиль обновлён, возвращены публичные данные пользователя.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+              example:
+                user:
+                  id: 1
+                  login: anna
+                  email: anna.new@example.com
+                  first_name: Анна
+                  last_name: Покупателева-Иванова
+                  role: user
+        "400":
+          $ref: "#/components/responses/BadRequestJson"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: Email уже занят другим пользователем.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  code: CONFLICT
+                  http: 409
+                  message: "Email уже занят"
+        "422":
+          description: Некорректные данные профиля.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                firstName:
+                  summary: Неверное имя
+                  value:
+                    error:
+                      code: VALIDATION
+                      http: 422
+                      message: "Имя: 1–40 символов"
+                lastName:
+                  summary: Неверная фамилия
+                  value:
+                    error:
+                      code: VALIDATION
+                      http: 422
+                      message: "Фамилия: 1–40 символов"
+                email:
+                  summary: Некорректный email
+                  value:
+                    error:
+                      code: VALIDATION
+                      http: 422
+                      message: "Некорректный email"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/products:
+    get:
+      tags: [Products]
+      summary: Список активных товаров (витрина)
+      description: |
+        Возвращает постраничный список **только активных** товаров
+        (`is_active = 1`). Неактивные товары на витрине не видны.
+
+        Поиск `q` — подстрока в названии, без учёта регистра. Поиск без
+        совпадений (например, `q=zzzz`) — это `200` с пустым массивом `items`,
+        а не ошибка. Неизвестное значение `category` — `422 VALIDATION`.
+
+        Размер страницы фиксирован: 10 товаров.
+      operationId: listProducts
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: Подстрока для поиска по названию товара (без учёта регистра). По умолчанию — пустая строка (без фильтра).
+          schema:
+            type: string
+            default: ""
+            example: "тетрадь"
+        - name: category
+          in: query
+          required: false
+          description: Фильтр по категории. `all` — без фильтра.
+          schema:
+            type: string
+            enum: [all, paper, pens, notebooks, other]
+            default: all
+        - name: sort
+          in: query
+          required: false
+          description: Поле сортировки.
+          schema:
+            type: string
+            enum: [name, price, created_at]
+            default: name
+        - name: dir
+          in: query
+          required: false
+          description: Направление сортировки.
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: asc
+        - name: page
+          in: query
+          required: false
+          description: Номер страницы, целое число начиная с 1.
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+      responses:
+        "200":
+          description: Список активных товаров с пагинацией.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductList"
+              examples:
+                default:
+                  summary: Страница товаров
+                  value:
+                    items:
+                      - id: 1
+                        name: "Тетрадь 48 л."
+                        description: "Описание товара: Тетрадь 48 л."
+                        price: 0
+                        category: paper
+                        stock: 0
+                        created_at: "2026-06-10T10:00:00.000Z"
+                      - id: 6
+                        name: "Ручка синяя №6"
+                        description: "Описание товара: Ручка синяя №6"
+                        price: 47400
+                        category: pens
+                        stock: 1
+                        created_at: "2026-06-05T10:00:00.000Z"
+                    page: 1
+                    pageSize: 10
+                    total: 25
+                emptySearch:
+                  summary: Поиск без совпадений (q=zzzz)
+                  value:
+                    items: []
+                    page: 1
+                    pageSize: 10
+                    total: 0
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          description: Неверные параметры запроса.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                page:
+                  summary: Неверный page
+                  value:
+                    error:
+                      code: VALIDATION
+                      http: 422
+                      message: "page должен быть целым числом, начиная с 1"
+                category:
+                  summary: Неизвестная категория
+                  value:
+                    error:
+                      code: VALIDATION
+                      http: 422
+                      message: "Неизвестная категория"
+                sort:
+                  summary: Неизвестная сортировка
+                  value:
+                    error:
+                      code: VALIDATION
+                      http: 422
+                      message: "Неизвестная сортировка"
+                dir:
+                  summary: Неизвестное направление сортировки
+                  value:
+                    error:
+                      code: VALIDATION
+                      http: 422
+                      message: "Неизвестное направление сортировки"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/products/{id}:
+    get:
+      tags: [Products]
+      summary: Карточка товара
+      description: |
+        Возвращает один активный товар. Если товар не найден или снят с витрины
+        (`is_active = 0`) — `404 NOT_FOUND` («Товар не найден»).
+      operationId: getProductById
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Идентификатор товара.
+          schema:
+            type: integer
+            minimum: 1
+            example: 1
+      responses:
+        "200":
+          description: Активный товар.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicProduct"
+              example:
+                id: 1
+                name: "Тетрадь 48 л."
+                description: "Описание товара: Тетрадь 48 л."
+                price: 0
+                category: paper
+                stock: 0
+                created_at: "2026-06-10T10:00:00.000Z"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Товар не найден или снят с витрины.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  code: NOT_FOUND
+                  http: 404
+                  message: "Товар не найден"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/admin/products:
+    get:
+      tags: [Admin]
+      summary: Список всех товаров (админ)
+      description: |
+        Полный список товаров, включая неактивные (`is_active = 0`),
+        отсортированный по `created_at` по убыванию.
+
+        Требуется роль `admin`; иначе `403 FORBIDDEN` («Недостаточно прав»).
+      operationId: adminListProducts
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Все товары с полными данными.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminProductList"
+              example:
+                items:
+                  - id: 27
+                    name: "Скрытый товар 2"
+                    description: "Этот товар снят с витрины."
+                    price: 10200
+                    category: other
+                    stock: 5
+                    is_active: 0
+                    created_at: "2026-05-11T10:00:00.000Z"
+                    updated_at: "2026-05-11T10:00:00.000Z"
+                  - id: 26
+                    name: "Скрытый товар 1"
+                    description: "Этот товар снят с витрины."
+                    price: 10100
+                    category: other
+                    stock: 5
+                    is_active: 0
+                    created_at: "2026-05-12T10:00:00.000Z"
+                    updated_at: "2026-05-12T10:00:00.000Z"
+                  - id: 25
+                    name: "Канцелярия образец 25"
+                    description: "Описание товара: Канцелярия образец 25"
+                    price: 197500
+                    category: notebooks
+                    stock: 999
+                    is_active: 1
+                    created_at: "2026-06-16T10:00:00.000Z"
+                    updated_at: "2026-06-16T10:00:00.000Z"
+                total: 27
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      tags: [Admin]
+      summary: Создать товар
+      description: |
+        Создаёт товар. Название должно быть уникальным без учёта регистра
+        (при дубликате — `409 CONFLICT`).
+
+        Поля `description` и `is_active` необязательны: `description` по
+        умолчанию пустая строка, `is_active` по умолчанию `1`.
+
+        Требуется роль `admin`.
+      operationId: adminCreateProduct
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProductCreate"
+            example:
+              name: "Тетрадь 96 л."
+              description: "Тетрадь в клетку, 96 листов"
+              price: 89900
+              stock: 50
+              category: notebooks
+              is_active: 1
+      responses:
+        "201":
+          description: Товар создан.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminProduct"
+              example:
+                id: 28
+                name: "Тетрадь 96 л."
+                description: "Тетрадь в клетку, 96 листов"
+                price: 89900
+                category: notebooks
+                stock: 50
+                is_active: 1
+                created_at: "2026-06-20T12:00:00.000Z"
+                updated_at: "2026-06-20T12:00:00.000Z"
+        "400":
+          $ref: "#/components/responses/BadRequestJson"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: Товар с таким названием уже существует.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  code: CONFLICT
+                  http: 409
+                  message: "Товар с таким названием уже существует"
+        "422":
+          description: Некорректные данные товара.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                name:
+                  summary: Неверное название
+                  value:
+                    error:
+                      code: VALIDATION
+                      http: 422
+                      message: "Название товара: 1–80 символов"
+                description:
+                  summary: Слишком длинное описание
+                  value:
+                    error:
+                      code: VALIDATION
+                      http: 422
+                      message: "Описание: не больше 500 символов"
+                price:
+                  summary: Неверная цена
+                  value:
+                    error:
+                      code: VALIDATION
+                      http: 422
+                      message: "Цена: целое число от 0 до 1000000"
+                stock:
+                  summary: Неверный остаток
+                  value:
+                    error:
+                      code: VALIDATION
+                      http: 422
+                      message: "Остаток: целое число от 0 до 100000"
+                category:
+                  summary: Неизвестная категория
+                  value:
+                    error:
+                      code: VALIDATION
+                      http: 422
+                      message: "Неизвестная категория"
+                isActive:
+                  summary: Неверный is_active
+                  value:
+                    error:
+                      code: VALIDATION
+                      http: 422
+                      message: "is_active должен быть 0 или 1"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/admin/products/{id}:
+    patch:
+      tags: [Admin]
+      summary: Частично обновить товар
+      description: |
+        Частичное обновление товара. Все поля необязательны, но должен быть
+        указан хотя бы один — иначе `422 VALIDATION` («Нет данных для
+        обновления»). При смене названия проверяется уникальность
+        (`409 CONFLICT`).
+
+        Требуется роль `admin`.
+      operationId: adminUpdateProduct
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Идентификатор товара.
+          schema:
+            type: integer
+            minimum: 1
+            example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProductPatch"
+            example:
+              price: 19900
+              stock: 120
+      responses:
+        "200":
+          description: Товар обновлён.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminProduct"
+              example:
+                id: 1
+                name: "Тетрадь 48 л."
+                description: "Описание товара: Тетрадь 48 л."
+                price: 19900
+                category: paper
+                stock: 120
+                is_active: 1
+                created_at: "2026-06-10T10:00:00.000Z"
+                updated_at: "2026-06-20T12:30:00.000Z"
+        "400":
+          $ref: "#/components/responses/BadRequestJson"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Товар не найден.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  code: NOT_FOUND
+                  http: 404
+                  message: "Товар не найден"
+        "409":
+          description: Товар с таким названием уже существует.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  code: CONFLICT
+                  http: 409
+                  message: "Товар с таким названием уже существует"
+        "422":
+          description: Некорректные данные обновления.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                emptyPatch:
+                  summary: Пустое тело запроса
+                  value:
+                    error:
+                      code: VALIDATION
+                      http: 422
+                      message: "Нет данных для обновления"
+                name:
+                  summary: Неверное название
+                  value:
+                    error:
+                      code: VALIDATION
+                      http: 422
+                      message: "Название товара: 1–80 символов"
+                price:
+                  summary: Неверная цена
+                  value:
+                    error:
+                      code: VALIDATION
+                      http: 422
+                      message: "Цена: целое число от 0 до 1000000"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/admin/products/{id}/hide:
+    post:
+      tags: [Admin]
+      summary: Снять товар с витрины
+      description: |
+        Устанавливает `is_active = 0`. Товар исчезает из витрины
+        (`GET /api/products`, `GET /api/products/{id}`), но остаётся в
+        административном списке.
+
+        Требуется роль `admin`.
+      operationId: adminHideProduct
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Идентификатор товара.
+          schema:
+            type: integer
+            minimum: 1
+            example: 26
+      responses:
+        "200":
+          description: Товар снят с витрины (`is_active = 0`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminProduct"
+              example:
+                id: 26
+                name: "Скрытый товар 1"
+                description: "Этот товар снят с витрины."
+                price: 10100
+                category: other
+                stock: 5
+                is_active: 0
+                created_at: "2026-05-12T10:00:00.000Z"
+                updated_at: "2026-06-20T12:35:00.000Z"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Товар не найден.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  code: NOT_FOUND
+                  http: 404
+                  message: "Товар не найден"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/admin/products/{id}/show:
+    post:
+      tags: [Admin]
+      summary: Вернуть товар на витрину
+      description: |
+        Устанавливает `is_active = 1`. Товар снова виден в витрине.
+
+        Требуется роль `admin`.
+      operationId: adminShowProduct
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Идентификатор товара.
+          schema:
+            type: integer
+            minimum: 1
+            example: 26
+      responses:
+        "200":
+          description: Товар возвращён на витрину (`is_active = 1`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminProduct"
+              example:
+                id: 26
+                name: "Скрытый товар 1"
+                description: "Этот товар снят с витрины."
+                price: 10100
+                category: other
+                stock: 5
+                is_active: 1
+                created_at: "2026-05-12T10:00:00.000Z"
+                updated_at: "2026-06-20T12:40:00.000Z"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Товар не найден.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  code: NOT_FOUND
+                  http: 404
+                  message: "Товар не найден"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/_qa/reset:
+    post:
+      tags: [QA]
+      summary: Сбросить базу данных к seed-состоянию
+      description: |
+        Служебный QA-эндпоинт. Полностью пересоздаёт базу в памяти и в файле
+        `data/app.json`: пользователи, сессии и товары возвращаются к
+        исходному seed-состоянию (в том числе сбрасываются все сессии).
+
+        Публичный эндпоинт — не требует аутентификации. Используется только
+        в автотестах.
+      operationId: qaResetDatabase
+      security: []
+      responses:
+        "204":
+          description: База сброшена. Тело ответа отсутствует.
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: sid
+      description: |
+        Сессионная cookie, устанавливаемая `POST /api/login`
+        (`sid=<token>; HttpOnly; Path=/; Max-Age=7200`). Сессия живёт 2 часа.
+        Если cookie отсутствует, токен не найден, сессия истекла или
+        пользователь заблокирован — сервер отвечает `401 UNAUTHORIZED`.
+
+  parameters:
+    DebugErrorHeader:
+      name: x-debug-error
+      in: header
+      required: false
+      description: |
+        [ТОЛЬКО ДЛЯ ТЕСТОВ] Отладочный заголовок. При значении `429`, `500`,
+        `502` или `503` сервер немедленно отвечает ошибкой с соответствующим
+        HTTP-кодом и сообщением «Учебная ошибка <код>», не выполняя маршрутизацию.
+      schema:
+        type: string
+        enum: ["429", "500", "502", "503"]
+    DebugDelayHeader:
+      name: x-debug-delay-ms
+      in: header
+      required: false
+      description: |
+        [ТОЛЬКО ДЛЯ ТЕСТОВ] Отладочный заголовок. Искусственная задержка
+        ответа в миллисекундах; значение больше 0 ограничено сверху 30000 мс.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 30000
+
+  schemas:
+    Error:
+      type: object
+      description: Единый конверт ошибок сервера.
+      required:
+        - error
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorBody"
+
+    ErrorBody:
+      type: object
+      required:
+        - code
+        - http
+        - message
+      properties:
+        code:
+          type: string
+          description: Машинночитаемый код ошибки.
+          enum:
+            - VALIDATION
+            - BAD_JSON
+            - UNAUTHORIZED
+            - FORBIDDEN
+            - BLOCKED
+            - CONFLICT
+            - NOT_FOUND
+            - METHOD_NOT_ALLOWED
+            - INTERNAL
+        http:
+          type: integer
+          description: Дублирует HTTP-статус ответа.
+        message:
+          type: string
+          description: Человекочитаемое сообщение об ошибке (на русском языке).
+
+    User:
+      type: object
+      description: Публичные данные пользователя (без хэша пароля, salt и флага блокировки).
+      required:
+        - id
+        - login
+        - email
+        - first_name
+        - last_name
+        - role
+      properties:
+        id:
+          type: integer
+          example: 1
+        login:
+          type: string
+          example: anna
+        email:
+          type: string
+          format: email
+          example: anna@example.com
+        first_name:
+          type: string
+          example: Анна
+        last_name:
+          type: string
+          example: Покупателева
+        role:
+          type: string
+          enum: [user, admin]
+
+    UserResponse:
+      type: object
+      description: Ответ с публичными данными пользователя.
+      required:
+        - user
+      properties:
+        user:
+          $ref: "#/components/schemas/User"
+
+    PublicProduct:
+      type: object
+      description: |
+        Публичное представление товара (витрина). Поле `is_active` не раскрывается.
+      required:
+        - id
+        - name
+        - description
+        - price
+        - category
+        - stock
+        - created_at
+      properties:
+        id:
+          type: integer
+          example: 1
+        name:
+          type: string
+          example: "Тетрадь 48 л."
+        description:
+          type: string
+          example: "Описание товара: Тетрадь 48 л."
+        price:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+          description: Цена в копейках.
+          example: 199900
+        category:
+          type: string
+          enum: [paper, pens, notebooks, other]
+        stock:
+          type: integer
+          minimum: 0
+          maximum: 100000
+          example: 10
+        created_at:
+          type: string
+          format: date-time
+          example: "2026-06-10T10:00:00.000Z"
+
+    AdminProduct:
+      description: Полная запись товара (административные эндпоинты).
+      allOf:
+        - $ref: "#/components/schemas/PublicProduct"
+        - type: object
+          required:
+            - is_active
+            - updated_at
+          properties:
+            is_active:
+              type: integer
+              enum: [0, 1]
+              description: 1 — товар на витрине, 0 — снят с витрины.
+              example: 1
+            updated_at:
+              type: string
+              format: date-time
+              example: "2026-06-20T12:00:00.000Z"
+
+    ProductList:
+      type: object
+      description: Постраничный список активных товаров.
+      required:
+        - items
+        - page
+        - pageSize
+        - total
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PublicProduct"
+        page:
+          type: integer
+          minimum: 1
+          description: Текущий номер страницы.
+          example: 1
+        pageSize:
+          type: integer
+          description: Размер страницы. Всегда равен 10 (фиксирован сервером).
+          example: 10
+        total:
+          type: integer
+          description: Общее число товаров, подходящих под фильтры (до пагинации).
+          example: 25
+
+    AdminProductList:
+      type: object
+      description: Полный список товаров, отсортированный по `created_at` по убыванию.
+      required:
+        - items
+        - total
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AdminProduct"
+        total:
+          type: integer
+          description: Общее число товаров (включая неактивные).
+          example: 27
+
+    LoginRequest:
+      type: object
+      required:
+        - login
+        - password
+      properties:
+        login:
+          type: string
+          pattern: "^[a-z0-9_]{3,32}$"
+          description: |
+            Логин: 3–32 символа `[a-z0-9_]`. Сервер перед проверкой дополнительно
+            обрезает пробелы по краям и приводит значение к нижнему регистру.
+          example: anna
+        password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 64
+          example: anna-pass
+
+    ProfilePatch:
+      type: object
+      description: |
+        Частичное обновление профиля. Все поля необязательны; отсутствующие поля
+        остаются без изменений. Значения нормализуются сервером (trim).
+      properties:
+        first_name:
+          type: string
+          minLength: 1
+          maxLength: 40
+          description: Имя, 1–40 символов (после trim — не пустое).
+          example: Анна
+        last_name:
+          type: string
+          minLength: 1
+          maxLength: 40
+          description: Фамилия, 1–40 символов (после trim — не пустая).
+          example: Покупателева
+        email:
+          type: string
+          format: email
+          maxLength: 80
+          description: |
+            Email, не более 80 символов. Должен быть уникальным среди других
+            пользователей (сравнение без учёта регистра); иначе `409 CONFLICT`.
+          example: anna@example.com
+
+    ProductCreate:
+      type: object
+      description: Данные для создания товара.
+      required:
+        - name
+        - price
+        - stock
+        - category
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+          description: Название товара, 1–80 символов. Уникально без учёта регистра.
+          example: "Тетрадь 96 л."
+        description:
+          type: string
+          maxLength: 500
+          default: ""
+          description: Описание, не более 500 символов. Необязательно, по умолчанию пустая строка.
+          example: "Тетрадь в клетку, 96 листов"
+        price:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+          description: Цена в копейках, целое число от 0 до 1 000 000.
+          example: 89900
+        stock:
+          type: integer
+          minimum: 0
+          maximum: 100000
+          description: Остаток, целое число от 0 до 100 000.
+          example: 50
+        category:
+          type: string
+          enum: [paper, pens, notebooks, other]
+          description: Категория товара.
+        is_active:
+          type: integer
+          enum: [0, 1]
+          default: 1
+          description: Признак видимости на витрине. Необязательное поле, по умолчанию 1.
+
+    ProductPatch:
+      type: object
+      description: |
+        Частичное обновление товара. Все поля необязательны, но должен быть
+        указан хотя бы один — иначе `422 VALIDATION` («Нет данных для обновления»).
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+          description: Название товара, 1–80 символов. Уникально без учёта регистра.
+        description:
+          type: string
+          maxLength: 500
+          description: Описание, не более 500 символов.
+        price:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+          description: Цена в копейках, целое число от 0 до 1 000 000.
+        stock:
+          type: integer
+          minimum: 0
+          maximum: 100000
+          description: Остаток, целое число от 0 до 100 000.
+        category:
+          type: string
+          enum: [paper, pens, notebooks, other]
+          description: Категория товара.
+        is_active:
+          type: integer
+          enum: [0, 1]
+          description: Признак видимости на витрине (1 — на витрине, 0 — снят).
+
+  responses:
+    BadRequestJson:
+      description: Тело запроса не является корректным JSON.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              code: BAD_JSON
+              http: 400
+              message: "Некорректный JSON"
+
+    Unauthorized:
+      description: Отсутствует cookie `sid`, сессия не найдена или истекла.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              code: UNAUTHORIZED
+              http: 401
+              message: "Требуется вход"
+
+    Forbidden:
+      description: Недостаточно прав — эндпоинт требует роль `admin`.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              code: FORBIDDEN
+              http: 403
+              message: "Недостаточно прав"
+
+    MethodNotAllowed:
+      description: |
+        Метод не поддерживается. На сервере возвращается только для статических
+        (не `/api/`) маршрутов; неизвестные `/api/`-маршруты и методы отдают
+        `404 NOT_FOUND` с сообщением «API не найден».
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              code: METHOD_NOT_ALLOWED
+              http: 405
+              message: "Метод не поддерживается"
+
+    InternalError:
+      description: Внутренняя ошибка сервера.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              code: INTERNAL
+              http: 500
+              message: "Внутренняя ошибка сервера"
